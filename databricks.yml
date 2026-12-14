@@ -8,11 +8,14 @@ workspace:
   host: https://dbc-43fd1535-5f5f.cloud.databricks.com
 
 variables:
-  env:
-    description: Short environment name used in job names
+  #env:
+    #description: Short environment name used in job names
 
   catalog:
     description: Unity Catalog catalog for this environment
+  schema:
+    description: The schema to use for this environment
+    
 
 targets:
 
