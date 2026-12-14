@@ -1,3 +1,4 @@
+
 name: deploy
 
 on:
@@ -5,7 +6,12 @@ on:
     branches:
       - feature/REQ-L1-013-wf01
     paths:
-      - ".github/workflows/deploy.yml"
+      - "databricks.yml"
+      - "resources/**"
+      - "src/**"
+      - ".github/workflows/**"
+      - "rules.py"
+
   workflow_dispatch:
     inputs:
       target:
@@ -16,6 +22,7 @@ on:
           - dev
           - test
         default: dev
+
   workflow_call:
     inputs:
       target:
@@ -32,41 +39,78 @@ jobs:
   deploy:
     name: Deploy to ${{ inputs.target || 'dev' }}
     runs-on: ubuntu-latest
+
     environment: ${{ inputs.target || 'dev' }}
+
     env:
       TARGET: ${{ inputs.target || 'dev' }}
       DATABRICKS_AUTH_TYPE: pat
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
     steps:
+
+      # ----------------------------------------
+      # Step 1: Checkout repository
+      # ----------------------------------------
+
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.sha || github.sha }}
 
+      # ----------------------------------------
+      # Step 2: Install Databricks CLI
+      # ----------------------------------------
+
       - name: Install Databricks CLI
         uses: databricks/setup-cli@main
+
+      # ----------------------------------------
+      # Step 3: Check Databricks authentication
+      # ----------------------------------------
 
       - name: Check Databricks authentication
         run: |
           databricks current-user me
 
+      # ----------------------------------------
+      # Step 4: Validate Databricks Bundle
+      # ----------------------------------------
+
       - name: Validate Databricks Bundle
         run: |
           databricks bundle validate -t "$TARGET"
 
-      - name: Workflow steps
+      # ----------------------------------------
+      # Step 5: Deploy Databricks Bundle
+      # ----------------------------------------
+
+      - name: Deploy Databricks Bundle
         run: |
           databricks bundle deploy -t "$TARGET"
+
+      # ----------------------------------------
+      # Step 6: Smoke Test
+      # ----------------------------------------
 
       - name: Smoke Test - Run Databricks Job
         run: |
           databricks bundle run -t "$TARGET" wf01_bookings
 
+      # ----------------------------------------
+      # Step 7: Record Deployment Summary
+      # ----------------------------------------
+
       - name: Record Deployment Summary
         if: success()
         run: |
-          databricks bundle summary -t "$TARGET" --output json > "summary-${TARGET}.json"
+          databricks bundle summary -t "$TARGET" \
+            --output json > summary-${TARGET}.json
+
+      # ----------------------------------------
+      # Step 8: Upload Deployment Evidence
+      # ----------------------------------------
 
       - name: Upload Deployment Evidence
         if: always()
