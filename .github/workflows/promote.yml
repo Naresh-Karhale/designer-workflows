@@ -1,52 +1,140 @@
-name: promote
+
+name: deploy
 
 on:
   push:
-    branches: [main]
+    branches:
+      - feature/REQ-L1-013-wf01
+    paths:
+      - "databricks.yml"
+      - "resources/**"
+      - "src/**"
+      - "rules.py"
+      - ".github/workflows/**"
+
   workflow_dispatch:
     inputs:
-      ref:
-        description: "Release tag to redeploy (rollback). Leave empty to release main."
-        required: false
+      target:
+        description: "Select Databricks target"
+        required: true
+        type: choice
+        options:
+          - dev
+          - test
+        default: dev
+
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      sha:
+        type: string
+        required: true
 
 permissions:
-  contents: write # create the release tag
-  id-token: write # OIDC for the deploy jobs
-
-concurrency:
-  group: promote
-  cancel-in-progress: false
+  contents: read
+  id-token: write
 
 jobs:
-  release:
+  deploy:
+    name: Deploy to ${{ inputs.target || 'dev' }}
     runs-on: ubuntu-latest
-    outputs:
-      sha: ${{ steps.pick.outputs.sha }}
+
+    environment: ${{ inputs.target || 'dev' }}
+
+    env:
+      TARGET: ${{ inputs.target || 'dev' }}
+      DATABRICKS_AUTH_TYPE: github-oidc
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+
     steps:
-      - uses: actions/checkout@v7
+      # ----------------------------------------
+      # Step 1: Checkout repository
+      # ----------------------------------------
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
         with:
-          fetch-depth: 0
-      - id: pick
-        env:
-          REF: ${{ inputs.ref }}
+          ref: ${{ inputs.sha || github.sha }}
+
+      # ----------------------------------------
+      # Step 2: Install Databricks CLI
+      # ----------------------------------------
+
+      - name: Install Databricks CLI
+        uses: databricks/setup-cli@main
+
+      # ----------------------------------------
+      # Step 3: Check Databricks authentication
+      # ----------------------------------------
+
+      - name: Check Databricks authentication
         run: |
-          if [ -n "$REF" ]; then
-            SHA=$(git rev-list -n 1 "$REF")   # rollback: an existing release
-          else
-            SHA=$GITHUB_SHA
-            TAG="v$(date -u +%Y.%m.%d-%H%M)-${GITHUB_SHA::7}"
-            git tag "$TAG" "$SHA" && git push origin "$TAG"
-          fi
-          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          databricks current-user me
 
-  dev:
-    needs: release
-    uses: ./.github/workflows/deploy.yml
-    with: { target: dev, sha: "${{ needs.release.outputs.sha }}" }
+      # ----------------------------------------
+      # Step 4: Validate Databricks Bundle
+      # ----------------------------------------
 
-  test:
-    needs: [release, dev]
-    uses: ./.github/workflows/deploy.yml
-    with: { target: test, sha: "${{ needs.release.outputs.sha }}" }
+      - name: Validate Databricks Bundle
+        run: |
+          databricks bundle validate -t "$TARGET"
 
-# preprod and prod jobs follow the same pattern; Lab 1 stops at TEST
+      # ----------------------------------------
+      # Step 5: Generate Bundle Configuration
+      # ----------------------------------------
+
+      - name: Generate Resolved Bundle Configuration
+        run: |
+          databricks bundle validate -t "$TARGET" \
+            --output json > bundle-${TARGET}.json
+
+      # ----------------------------------------
+      # Step 6: Run Policy Validation
+      # ----------------------------------------
+
+      - name: Run Policy Validation
+        run: |
+          python rules.py bundle-${TARGET}.json
+
+      # ----------------------------------------
+      # Step 7: Deploy Databricks Bundle
+      # ----------------------------------------
+
+      - name: Deploy Databricks Bundle
+        run: |
+          databricks bundle deploy -t "$TARGET"
+
+      # ----------------------------------------
+      # Step 8: Smoke Test
+      # ----------------------------------------
+
+      - name: Smoke Test - Run Databricks Job
+        run: |
+          databricks bundle run -t "$TARGET" wf01_bookings
+
+      # ----------------------------------------
+      # Step 9: Record Deployment Summary
+      # ----------------------------------------
+
+      - name: Record Deployment Summary
+        if: success()
+        run: |
+          databricks bundle summary -t "$TARGET" \
+            --output json > summary-${TARGET}.json
+
+      # ----------------------------------------
+      # Step 10: Upload Deployment Evidence
+      # ----------------------------------------
+
+      - name: Upload Deployment Evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: evidence-${{ inputs.target || 'dev' }}
+          path: |
+            summary-${{ inputs.target || 'dev' }}.json
+            bundle-${{ inputs.target || 'dev' }}.json
+          if-no-files-found: warn
