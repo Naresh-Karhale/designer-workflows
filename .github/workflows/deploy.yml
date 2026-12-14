@@ -2,7 +2,7 @@
 name: deploy
 
 # ==========================================
-# WORKFLOW TRIGGERS
+# 1. WORKFLOW TRIGGERS
 # ==========================================
 
 on:
@@ -13,6 +13,8 @@ on:
       - "databricks.yml"
       - "resources/**"
       - "src/**"
+      - "**/*.ipynb"
+      - "**/*.py"
       - "rules.py"
       - ".github/workflows/**"
 
@@ -30,21 +32,23 @@ on:
   workflow_call:
     inputs:
       target:
+        description: "Databricks deployment target"
         type: string
         required: true
       sha:
+        description: "Commit SHA to deploy"
         type: string
         required: true
 
 # ==========================================
-# GITHUB PERMISSIONS
+# 2. GITHUB PERMISSIONS
 # ==========================================
 
 permissions:
   contents: read
 
 # ==========================================
-# DEPLOYMENT JOB
+# 3. DEPLOYMENT JOB
 # ==========================================
 
 jobs:
@@ -57,32 +61,36 @@ jobs:
     environment: ${{ inputs.target || 'dev' }}
 
     # ======================================
-    # ENVIRONMENT VARIABLES
+    # 4. ENVIRONMENT VARIABLES
     # ======================================
 
     env:
       TARGET: ${{ inputs.target || 'dev' }}
 
+      # PAT authentication
       DATABRICKS_AUTH_TYPE: pat
 
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
 
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
 
+      # Do not configure a client ID for PAT authentication
+      DATABRICKS_CLIENT_ID: ""
+
     steps:
 
-      # --------------------------------------
+      # ======================================
       # STEP 1: CHECKOUT REPOSITORY
-      # --------------------------------------
+      # ======================================
 
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
           ref: ${{ inputs.sha || github.sha }}
 
-      # --------------------------------------
+      # ======================================
       # STEP 2: VERIFY DEPLOYMENT TARGET
-      # --------------------------------------
+      # ======================================
 
       - name: Verify Deployment Target
         shell: bash
@@ -96,21 +104,21 @@ jobs:
               echo "Valid deployment target: $TARGET"
               ;;
             *)
-              echo "::error::Invalid target: $TARGET"
+              echo "::error::Invalid deployment target: $TARGET"
               exit 1
               ;;
           esac
 
-      # --------------------------------------
+      # ======================================
       # STEP 3: INSTALL DATABRICKS CLI
-      # --------------------------------------
+      # ======================================
 
       - name: Install Databricks CLI
         uses: databricks/setup-cli@main
 
-      # --------------------------------------
+      # ======================================
       # STEP 4: VERIFY PAT CONFIGURATION
-      # --------------------------------------
+      # ======================================
 
       - name: Verify PAT Configuration
         shell: bash
@@ -118,73 +126,108 @@ jobs:
           set -euo pipefail
 
           echo "Authentication type: $DATABRICKS_AUTH_TYPE"
+          echo "Deployment target: $TARGET"
 
-          if [ -n "$DATABRICKS_HOST" ]; then
-            echo "Databricks host: configured"
-          else
-            echo "::error::DATABRICKS_HOST missing"
+          if [ -z "$DATABRICKS_HOST" ]; then
+            echo "::error::DATABRICKS_HOST is missing"
             exit 1
           fi
 
-          if [ -n "$DATABRICKS_TOKEN" ]; then
-            echo "Databricks PAT: configured"
-          else
-            echo "::error::DATABRICKS_TOKEN missing"
+          if [ -z "$DATABRICKS_TOKEN" ]; then
+            echo "::error::DATABRICKS_TOKEN is missing"
             exit 1
           fi
 
-          if [ "$DATABRICKS_AUTH_TYPE" != "pat" ]; then
-            echo "::error::Authentication is not PAT"
-            exit 1
-          fi
+          echo "Databricks host: configured"
+          echo "Databricks PAT: configured"
 
           echo "PAT configuration verified successfully"
 
-      # --------------------------------------
+      # ======================================
       # STEP 5: CHECK DATABRICKS AUTHENTICATION
-      # --------------------------------------
+      # ======================================
 
       - name: Check Databricks authentication
+        shell: bash
         run: |
-          databricks current-user me
+          set -euo pipefail
 
-      # --------------------------------------
+          env \
+            -u DATABRICKS_CLIENT_ID \
+            -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            DATABRICKS_AUTH_TYPE=pat \
+            databricks current-user me
+
+      # ======================================
       # STEP 6: VALIDATE DATABRICKS BUNDLE
-      # --------------------------------------
+      # ======================================
 
       - name: Validate Databricks Bundle
+        shell: bash
         run: |
-          databricks bundle validate -t "$TARGET"
+          set -euo pipefail
 
-      # --------------------------------------
+          env \
+            -u DATABRICKS_CLIENT_ID \
+            -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            DATABRICKS_AUTH_TYPE=pat \
+            databricks bundle validate -t "$TARGET"
+
+      # ======================================
       # STEP 7: DEPLOY DATABRICKS BUNDLE
-      # --------------------------------------
+      # ======================================
 
       - name: Deploy Databricks Bundle
+        shell: bash
         run: |
-          databricks bundle deploy -t "$TARGET"
+          set -euo pipefail
 
-      # --------------------------------------
+          env \
+            -u DATABRICKS_CLIENT_ID \
+            -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            DATABRICKS_AUTH_TYPE=pat \
+            databricks bundle deploy -t "$TARGET"
+
+      # ======================================
       # STEP 8: SMOKE TEST
-      # --------------------------------------
+      # ======================================
 
       - name: Smoke Test - Run Databricks Job
+        shell: bash
         run: |
-          databricks bundle run -t "$TARGET" wf01_bookings
+          set -euo pipefail
 
-      # --------------------------------------
+          env \
+            -u DATABRICKS_CLIENT_ID \
+            -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            DATABRICKS_AUTH_TYPE=pat \
+            databricks bundle run -t "$TARGET" wf01_bookings
+
+      # ======================================
       # STEP 9: RECORD DEPLOYMENT SUMMARY
-      # --------------------------------------
+      # ======================================
 
       - name: Record Deployment Summary
         if: success()
+        shell: bash
         run: |
-          databricks bundle summary -t "$TARGET" \
+          set -euo pipefail
+
+          env \
+            -u DATABRICKS_CLIENT_ID \
+            -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            -u ACTIONS_ID_TOKEN_REQUEST_TOKEN \
+            DATABRICKS_AUTH_TYPE=pat \
+            databricks bundle summary -t "$TARGET" \
             --output json > summary-${TARGET}.json
 
-      # --------------------------------------
+      # ======================================
       # STEP 10: UPLOAD DEPLOYMENT EVIDENCE
-      # --------------------------------------
+      # ======================================
 
       - name: Upload Deployment Evidence
         if: always()
