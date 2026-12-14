@@ -11,7 +11,7 @@ resources:
 
       parameters:
         - name: catalog
-          default: ${var.catalog}
+          default: workspace
 
         - name: schema
           default: wf01_bookings
