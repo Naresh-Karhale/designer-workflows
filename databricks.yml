@@ -5,7 +5,7 @@ include:
   - resources/*.yml
 
 workspace:
-  host: https://dbc-43fd1535-5f5f.cloud.databricks.com/browse?o=7474657200886753
+  host: https://dbc-43fd1535-5f5f.cloud.databricks.com
 
 variables:
   env:
@@ -16,23 +16,18 @@ variables:
 
 targets:
 
-  personal:
-    mode: development
-    default: true
-
-    variables:
-      env: dev
-      catalog: workspace
-
   dev:
     mode: development
+    default: true
 
     workspace:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/dev
 
     variables:
       env: dev
-      catalog: workspace
+      catalog: designer_dev
+      schema: wf01_bookings
+      
 
   test:
     mode: development
@@ -42,4 +37,5 @@ targets:
 
     variables:
       env: test
-      catalog: workspace
+      catalog: designer_test
+      schema: wf01_bookings
